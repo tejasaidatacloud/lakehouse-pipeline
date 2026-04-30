@@ -1,0 +1,79 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Enterprise Data Lakehouse Pipeline — Central Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Snowflake ────────────────────────────────────────────────────────────────
+snowflake:
+  account: "${SNOWFLAKE_ACCOUNT}"          # e.g. xy12345.us-east-1
+  user: "${SNOWFLAKE_USER}"
+  password: "${SNOWFLAKE_PASSWORD}"
+  role: "SYSADMIN"
+  warehouse: "LAKEHOUSE_WH"
+  database: "LAKEHOUSE_DB"
+  schemas:
+    bronze: "BRONZE"
+    silver: "SILVER"
+    gold:   "GOLD"
+    staging: "STAGING"
+
+# ── Azure ────────────────────────────────────────────────────────────────────
+azure:
+  storage_account: "${AZURE_STORAGE_ACCOUNT}"
+  storage_key: "${AZURE_STORAGE_KEY}"
+  container_name: "raw-data"
+  connection_string: "${AZURE_CONN_STRING}"
+  adf:
+    resource_group: "lakehouse-rg"
+    factory_name:   "lakehouse-adf"
+    subscription_id: "${AZURE_SUBSCRIPTION_ID}"
+
+# ── AWS S3 ───────────────────────────────────────────────────────────────────
+aws:
+  region: "us-east-1"
+  s3_bucket: "lakehouse-raw-data"
+  access_key_id: "${AWS_ACCESS_KEY_ID}"
+  secret_access_key: "${AWS_SECRET_ACCESS_KEY}"
+
+# ── Airflow ──────────────────────────────────────────────────────────────────
+airflow:
+  dag_id: "lakehouse_pipeline"
+  schedule_interval: "0 2 * * *"           # daily at 02:00 UTC
+  start_date: "2024-01-01"
+  retries: 3
+  retry_delay_minutes: 5
+  email_on_failure: true
+  alert_email: "data-engineering-alerts@company.com"
+
+# ── Pipeline ─────────────────────────────────────────────────────────────────
+pipeline:
+  batch_size: 100000
+  max_records_per_run: 1000000
+  parallelism: 8
+  enable_cdc: true
+  enable_data_quality: true
+  data_quality_threshold: 0.95            # fail if DQ score < 95%
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+logging:
+  level: "INFO"
+  format: "json"
+  log_dir: "logs/"
+  retention_days: 30
+
+# ── Source Systems ───────────────────────────────────────────────────────────
+sources:
+  - name: "healthcare_transactions"
+    type: "csv"
+    path: "s3://lakehouse-raw-data/healthcare/"
+    delimiter: ","
+    has_header: true
+  - name: "financial_events"
+    type: "json"
+    path: "s3://lakehouse-raw-data/financial/"
+  - name: "patient_api"
+    type: "rest_api"
+    base_url: "https://api.internal.company.com/v1"
+    endpoint: "/patients"
+    auth_type: "bearer"
+    token_env_var: "PATIENT_API_TOKEN"
+    page_size: 1000

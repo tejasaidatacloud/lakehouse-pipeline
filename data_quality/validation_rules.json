@@ -1,0 +1,222 @@
+{
+  "version": "1.0",
+  "description": "Data quality validation rules for each layer of the Lakehouse pipeline.",
+  "layers": {
+
+    "bronze": {
+      "tables": {
+        "RAW_HEALTHCARE_TRANSACTIONS": {
+          "rules": [
+            {
+              "rule_id": "B_HC_001",
+              "name": "not_null_transaction_id",
+              "type": "not_null",
+              "column": "TRANSACTION_ID",
+              "severity": "critical",
+              "description": "Every transaction must have a non-null ID"
+            },
+            {
+              "rule_id": "B_HC_002",
+              "name": "not_null_patient_id",
+              "type": "not_null",
+              "column": "PATIENT_ID",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "B_HC_003",
+              "name": "transaction_id_unique",
+              "type": "unique",
+              "column": "TRANSACTION_ID",
+              "severity": "warning",
+              "description": "Duplicate IDs are handled by Silver dedup but flagged here"
+            },
+            {
+              "rule_id": "B_HC_004",
+              "name": "date_format_valid",
+              "type": "regex",
+              "column": "TRANSACTION_DATE",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "severity": "error"
+            },
+            {
+              "rule_id": "B_HC_005",
+              "name": "claim_amount_numeric",
+              "type": "regex",
+              "column": "CLAIM_AMOUNT",
+              "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+              "severity": "error"
+            },
+            {
+              "rule_id": "B_HC_006",
+              "name": "row_count_minimum",
+              "type": "row_count",
+              "min_rows": 1000,
+              "severity": "warning",
+              "description": "Alert if fewer than 1,000 rows loaded — possible source issue"
+            }
+          ]
+        },
+
+        "RAW_FINANCIAL_EVENTS": {
+          "rules": [
+            {
+              "rule_id": "B_FE_001",
+              "name": "not_null_event_id",
+              "type": "not_null",
+              "column": "EVENT_ID",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "B_FE_002",
+              "name": "not_null_customer_id",
+              "type": "not_null",
+              "column": "CUSTOMER_ID",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "B_FE_003",
+              "name": "event_type_in_set",
+              "type": "accepted_values",
+              "column": "EVENT_TYPE",
+              "values": ["DEPOSIT", "WITHDRAWAL", "TRANSFER", "PAYMENT", "REFUND"],
+              "severity": "error"
+            },
+            {
+              "rule_id": "B_FE_004",
+              "name": "amount_not_null",
+              "type": "not_null",
+              "column": "AMOUNT",
+              "severity": "error"
+            }
+          ]
+        }
+      },
+      "thresholds": {
+        "overall_pass_rate": 0.90,
+        "critical_pass_rate": 1.00
+      }
+    },
+
+    "silver": {
+      "tables": {
+        "HEALTHCARE_TRANSACTIONS": {
+          "rules": [
+            {
+              "rule_id": "S_HC_001",
+              "name": "not_null_transaction_id",
+              "type": "not_null",
+              "column": "TRANSACTION_ID",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "S_HC_002",
+              "name": "transaction_id_unique",
+              "type": "unique",
+              "column": "TRANSACTION_ID",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "S_HC_003",
+              "name": "transaction_date_not_null",
+              "type": "not_null",
+              "column": "TRANSACTION_DATE",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "S_HC_004",
+              "name": "transaction_date_in_range",
+              "type": "date_range",
+              "column": "TRANSACTION_DATE",
+              "min_date": "2020-01-01",
+              "max_date": "today",
+              "severity": "error"
+            },
+            {
+              "rule_id": "S_HC_005",
+              "name": "claim_amount_non_negative",
+              "type": "range",
+              "column": "CLAIM_AMOUNT",
+              "min_value": 0,
+              "severity": "error"
+            },
+            {
+              "rule_id": "S_HC_006",
+              "name": "dq_pass_rate",
+              "type": "column_expression",
+              "expression": "COUNT(CASE WHEN DQ_PASSED = TRUE THEN 1 END) / COUNT(*)",
+              "min_value": 0.95,
+              "severity": "warning"
+            }
+          ]
+        }
+      },
+      "thresholds": {
+        "overall_pass_rate": 0.95,
+        "critical_pass_rate": 1.00
+      }
+    },
+
+    "gold": {
+      "tables": {
+        "FACT_TRANSACTIONS": {
+          "rules": [
+            {
+              "rule_id": "G_FT_001",
+              "name": "fact_sk_unique",
+              "type": "unique",
+              "column": "TRANSACTION_FACT_SK",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "G_FT_002",
+              "name": "no_null_patient_sk",
+              "type": "not_null",
+              "column": "PATIENT_DIM_SK",
+              "severity": "error",
+              "description": "Every fact row must resolve to a patient dimension record"
+            },
+            {
+              "rule_id": "G_FT_003",
+              "name": "no_null_date_sk",
+              "type": "not_null",
+              "column": "TRANSACTION_DATE_SK",
+              "severity": "critical"
+            },
+            {
+              "rule_id": "G_FT_004",
+              "name": "row_count_vs_silver",
+              "type": "referential",
+              "description": "Gold fact row count should be >= Silver DQ-passed count",
+              "severity": "warning"
+            },
+            {
+              "rule_id": "G_FT_005",
+              "name": "claim_amount_reasonable",
+              "type": "range",
+              "column": "CLAIM_AMOUNT",
+              "min_value": 0,
+              "max_value": 10000000,
+              "severity": "warning"
+            }
+          ]
+        },
+        "DIM_PATIENT": {
+          "rules": [
+            {
+              "rule_id": "G_DP_001",
+              "name": "one_current_row_per_patient",
+              "type": "column_expression",
+              "expression": "COUNT(*) = COUNT(DISTINCT PATIENT_ID) FILTER (WHERE IS_CURRENT = TRUE)",
+              "severity": "critical",
+              "description": "Each patient must have exactly one IS_CURRENT=TRUE row"
+            }
+          ]
+        }
+      },
+      "thresholds": {
+        "overall_pass_rate": 0.98,
+        "critical_pass_rate": 1.00
+      }
+    }
+  }
+}

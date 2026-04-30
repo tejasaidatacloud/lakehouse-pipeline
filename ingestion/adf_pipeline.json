@@ -1,0 +1,220 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "resources": [
+    {
+      "name": "LakehouseIngestionPipeline",
+      "type": "Microsoft.DataFactory/factories/pipelines",
+      "apiVersion": "2018-06-01",
+      "properties": {
+        "description": "Enterprise Data Lakehouse ingestion pipeline — copies CSV/JSON from Azure Blob Storage and S3 to Snowflake Bronze layer via COPY INTO.",
+        "activities": [
+
+          {
+            "name": "CopyHealthcareCSV",
+            "type": "Copy",
+            "dependsOn": [],
+            "policy": {
+              "timeout": "02:00:00",
+              "retry": 3,
+              "retryIntervalInSeconds": 60,
+              "secureOutput": false
+            },
+            "userProperties": [],
+            "typeProperties": {
+              "source": {
+                "type": "DelimitedTextSource",
+                "storeSettings": {
+                  "type": "AzureBlobStorageReadSettings",
+                  "recursive": true,
+                  "wildcardFolderPath": "healthcare",
+                  "wildcardFileName": "*.csv",
+                  "enablePartitionDiscovery": false
+                },
+                "formatSettings": {
+                  "type": "DelimitedTextReadSettings",
+                  "skipLineCount": 0
+                }
+              },
+              "sink": {
+                "type": "SnowflakeSink",
+                "importSettings": {
+                  "type": "SnowflakeImportCopyCommand",
+                  "additionalCopyOptions": {
+                    "ON_ERROR": "CONTINUE",
+                    "PURGE": "FALSE"
+                  }
+                }
+              },
+              "enableStaging": false,
+              "parallelCopies": 4,
+              "dataIntegrationUnits": 8,
+              "translator": {
+                "type": "TabularTranslator",
+                "typeConversion": true,
+                "typeConversionSettings": {
+                  "allowDataTruncation": true,
+                  "treatBooleanAsNumber": false
+                }
+              }
+            },
+            "inputs": [
+              {
+                "referenceName": "DS_AzureBlob_Healthcare_CSV",
+                "type": "DatasetReference"
+              }
+            ],
+            "outputs": [
+              {
+                "referenceName": "DS_Snowflake_Bronze_Healthcare",
+                "type": "DatasetReference"
+              }
+            ]
+          },
+
+          {
+            "name": "CopyFinancialJSON",
+            "type": "Copy",
+            "dependsOn": [],
+            "policy": {
+              "timeout": "02:00:00",
+              "retry": 3,
+              "retryIntervalInSeconds": 60
+            },
+            "typeProperties": {
+              "source": {
+                "type": "JsonSource",
+                "storeSettings": {
+                  "type": "AzureBlobStorageReadSettings",
+                  "recursive": true,
+                  "wildcardFolderPath": "financial",
+                  "wildcardFileName": "*.json"
+                },
+                "formatSettings": {
+                  "type": "JsonReadSettings"
+                }
+              },
+              "sink": {
+                "type": "SnowflakeSink",
+                "importSettings": {
+                  "type": "SnowflakeImportCopyCommand",
+                  "additionalCopyOptions": {
+                    "ON_ERROR": "CONTINUE",
+                    "STRIP_OUTER_ARRAY": "TRUE"
+                  }
+                }
+              },
+              "enableStaging": false,
+              "parallelCopies": 4
+            },
+            "inputs": [
+              {
+                "referenceName": "DS_AzureBlob_Financial_JSON",
+                "type": "DatasetReference"
+              }
+            ],
+            "outputs": [
+              {
+                "referenceName": "DS_Snowflake_Bronze_Financial",
+                "type": "DatasetReference"
+              }
+            ]
+          },
+
+          {
+            "name": "LogPipelineRun",
+            "type": "SqlServerStoredProcedure",
+            "dependsOn": [
+              { "activity": "CopyHealthcareCSV", "dependencyConditions": ["Succeeded"] },
+              { "activity": "CopyFinancialJSON",  "dependencyConditions": ["Succeeded"] }
+            ],
+            "typeProperties": {
+              "storedProcedureName": "BRONZE.UPSERT_PIPELINE_RUN_LOG",
+              "storedProcedureParameters": {
+                "RunId":         { "value": "@pipeline().RunId",           "type": "String" },
+                "PipelineName":  { "value": "@pipeline().Pipeline",        "type": "String" },
+                "Status":        { "value": "COMPLETED",                   "type": "String" },
+                "RecordsLoaded": {
+                  "value": "@add(activity('CopyHealthcareCSV').output.rowsCopied, activity('CopyFinancialJSON').output.rowsCopied)",
+                  "type": "Int64"
+                },
+                "StartTime":     { "value": "@pipeline().TriggerTime",     "type": "DateTime" },
+                "EndTime":       { "value": "@utcNow()",                   "type": "DateTime" }
+              }
+            },
+            "linkedServiceName": {
+              "referenceName": "LS_Snowflake",
+              "type": "LinkedServiceReference"
+            }
+          },
+
+          {
+            "name": "OnFailureAlert",
+            "type": "WebActivity",
+            "dependsOn": [
+              { "activity": "CopyHealthcareCSV", "dependencyConditions": ["Failed"] },
+              { "activity": "CopyFinancialJSON",  "dependencyConditions": ["Failed"] }
+            ],
+            "typeProperties": {
+              "method": "POST",
+              "url": "@variables('SLACK_WEBHOOK_URL')",
+              "body": {
+                "text": "@concat(':red_circle: ADF Pipeline FAILED | Run: ', pipeline().RunId)"
+              }
+            }
+          }
+
+        ],
+
+        "variables": {
+          "SLACK_WEBHOOK_URL": { "type": "String", "defaultValue": "" },
+          "ENVIRONMENT":       { "type": "String", "defaultValue": "production" }
+        },
+
+        "parameters": {
+          "TriggerDate": {
+            "type": "string",
+            "defaultValue": "@formatDateTime(utcNow(), 'yyyy-MM-dd')"
+          }
+        },
+
+        "annotations": ["lakehouse", "ingestion", "production"],
+        "concurrency": 1
+      }
+    },
+
+    {
+      "name": "LS_AzureBlobStorage",
+      "type": "Microsoft.DataFactory/factories/linkedservices",
+      "apiVersion": "2018-06-01",
+      "properties": {
+        "type": "AzureBlobStorage",
+        "description": "Azure Blob Storage — raw data landing zone",
+        "typeProperties": {
+          "connectionString": {
+            "type": "AzureKeyVaultSecret",
+            "store":  { "referenceName": "AKV_LakehouseSecrets", "type": "LinkedServiceReference" },
+            "secretName": "azure-storage-connection-string"
+          }
+        }
+      }
+    },
+
+    {
+      "name": "LS_Snowflake",
+      "type": "Microsoft.DataFactory/factories/linkedservices",
+      "apiVersion": "2018-06-01",
+      "properties": {
+        "type": "Snowflake",
+        "description": "Snowflake — LAKEHOUSE_DB Bronze schema",
+        "typeProperties": {
+          "connectionString": {
+            "type": "AzureKeyVaultSecret",
+            "store":  { "referenceName": "AKV_LakehouseSecrets", "type": "LinkedServiceReference" },
+            "secretName": "snowflake-connection-string"
+          }
+        }
+      }
+    }
+  ]
+}
